@@ -25,7 +25,7 @@ export function createProvider(context: PluginContext, store: Store, operator = 
       const permission = secretPermissions.forScope(scope, operation);
       if (input.delegation !== undefined) {
         // Core's delegation+caller check expects the proof to name the caller.
-        // Like the SDK settings provider, verify the audience separately here.
+        // Verify the plugin audience separately here.
         const proof = context.tokens.verifyDelegation(input.delegation, { expectedPlugin: context.name });
         if (input.ownerUserId !== undefined && input.ownerUserId !== proof.userId) fail("SECRET_PERMISSION_DENIED");
         if ("userId" in scope && proof.userId !== "root" && proof.userId !== scope.userId) fail("SECRET_PERMISSION_DENIED");
