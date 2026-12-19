@@ -1,0 +1,7 @@
+{
+  "name": "windline-localsecret",
+  "shortname": "localsecret",
+  "displayName": "Local Secrets",
+  "entry": "src/index.ts",
+  "provides": ["secret@1"]
+}
