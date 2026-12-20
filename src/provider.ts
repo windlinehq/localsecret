@@ -18,6 +18,18 @@ function eventData({ caller }: CallInfo, { provider, id, name, scope }: SecretMe
   return { provider, id, name, scope, caller, ...(input?.ownerUserId && { ownerUserId: input.ownerUserId }) };
 }
 
+function cloneMetadata(m: SecretMetadata): SecretMetadata {
+  return {
+    ...m,
+    scope: { ...m.scope },
+    ...(m.labels !== undefined && { labels: { ...m.labels } }),
+  };
+}
+
+function cloneEvent<K extends keyof SecretEventMap>(data: SecretEventMap[K]): SecretEventMap[K] {
+  return { ...data, scope: { ...data.scope } };
+}
+
 export function createProvider(context: PluginContext, store: Store, operator = false): SecretScopeProvider {
   function authorize(call: CallInfo, input: Identity, scope: SecretScope, operation: SecretPermissionOperation) {
     if (operator) return;
@@ -52,7 +64,7 @@ export function createProvider(context: PluginContext, store: Store, operator = 
 
   async function emit<K extends keyof SecretEventMap, T>(event: K, data: SecretEventMap[K], run: () => Promise<T>) {
     try {
-      const end = await context.emit("secret@1", event, structuredClone(data), run, { editableFields: [] });
+      const end = await context.emit("secret@1", event, cloneEvent(data), run, { editableFields: [] });
       if (end.cancelled) fail("SECRET_CANCELLED");
     } catch (error) {
       if (error instanceof SecretError) throw error;
@@ -67,7 +79,7 @@ export function createProvider(context: PluginContext, store: Store, operator = 
       ...eventData(call, metadata, input), operation, ...(expiresAt && { expiresAt }),
     }, async () => {
       await store.put(metadata, value, previous);
-      return structuredClone(metadata);
+      return cloneMetadata(metadata);
     });
     return metadata;
   }
@@ -101,7 +113,7 @@ export function createProvider(context: PluginContext, store: Store, operator = 
         try {
           await emit("SecretRead", { ...eventData(call, metadata, input), version: metadata.version }, async () => {
             value = await store.get(metadata);
-            return structuredClone(metadata);
+            return cloneMetadata(metadata);
           });
           return { metadata, value };
         } catch (error) {
@@ -118,9 +130,9 @@ export function createProvider(context: PluginContext, store: Store, operator = 
       const input = validate("list", raw);
       const scope = input.scope ?? callerScope(call);
       authorize(call, input, scope, "list");
-      const labels = Object.entries(input.labels ?? {});
-      return (await store.list(scope)).filter(m => m.name.startsWith(input.prefix ?? "") &&
-        labels.every(([k, v]) => m.labels?.[k] === v));
+      const labels = input.labels ? Object.entries(input.labels) : [];
+      const rows = await store.list(scope, input.prefix);
+      return labels.length ? rows.filter(m => labels.every(([k, v]) => m.labels?.[k] === v)) : rows;
     },
     async delete(call, raw) {
       const input = validate("delete", raw);
@@ -145,7 +157,7 @@ export function createProvider(context: PluginContext, store: Store, operator = 
       const data: SecretEventMap["SecretRotated"] = {
         ...eventData(call, metadata), oldVersion: previous.version, newVersion: metadata.version, rotatedAt: now,
       };
-      try { await context.emit("secret@1", "SecretRotated", structuredClone(data), undefined, { editableFields: [] }); }
+      try { await context.emit("secret@1", "SecretRotated", cloneEvent(data), undefined, { editableFields: [] }); }
       catch { /* Advisory only. The new version has already committed. */ }
       return metadata;
     },
