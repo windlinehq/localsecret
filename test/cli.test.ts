@@ -59,9 +59,47 @@ function host(options: {
 }
 
 describe("Local Secrets CLI", () => {
+  it("defaults to the current storage and confirms an empty-store change", async () => {
+    output.stdout.length = 0;
+    const changes: string[][] = [];
+    const run = registerCli({
+      async status() { return { backend: "files", count: 0, pending: 0 }; },
+      async selectBackend(target, expected) { changes.push([target, expected]); return 0; },
+      async migrate() { throw new Error("Unexpected migration"); }, async put() { return ""; },
+      async list() { return []; }, async rotate() { return 0; }, async delete() { return false; },
+    });
+    const defaults = host();
+    expect(await run(["setup"], defaults.cli)).toBe(0);
+    expect(defaults.calls.choices[0]?.[0]).toMatchObject({ value: "files", hint: "Current" });
+    const declined = host({ selects: ["setup", "sqlite"] });
+    expect(await run([], declined.cli)).toBe(0);
+    expect(declined.calls.confirmations).toEqual([["Switch the empty store to this backend?", false]]);
+    expect(changes).toEqual([]);
+    expect(await run(["setup"], host({ selects: ["sqlite"], confirm: true }).cli)).toBe(0);
+    expect(changes).toEqual([["sqlite", "files"]]);
+  });
+
+  it("does not prompt on pipes or with JSON and directs a populated store to migrate", async () => {
+    output.stdout.length = 0;
+    const run = registerCli({
+      async status() { return { backend: "sqlite", count: 2, pending: 0 }; },
+      async selectBackend() { throw new Error("Unexpected backend change"); },
+      async migrate() { throw new Error("Unexpected migration"); }, async put() { return ""; },
+      async list() { return []; }, async rotate() { return 0; }, async delete() { return false; },
+    });
+    const { cli, calls } = host();
+    expect(await run(["setup"], { ...cli, interactive: false })).toBe(2);
+    expect(await run(["setup", "--json"], cli)).toBe(2);
+    expect(await run(["setup"], cli)).toBe(0);
+    expect(output.stdout.join("\n")).toContain("migrate <sqlite|files|keychain>");
+    expect(calls.choices).toEqual([]);
+    expect(calls.confirmations).toEqual([]);
+  });
+
   it("keeps plain status output when the host is absent", async () => {
     capture();
     const run = registerCli({
+      async selectBackend() { throw new Error("Unexpected backend change"); },
       async status() { return { backend: "sqlite", count: 2, pending: 0 }; },
       async migrate() { return 0; }, async put() { return "secret:id:windline-localsecret"; },
       async list() { return []; }, async rotate() { return 2; }, async delete() { return true; },
@@ -81,6 +119,7 @@ describe("Local Secrets CLI", () => {
     const { cli, calls } = host({ selects: ["migrate", "files"] });
     let migrated = false;
     const run = registerCli({
+      async selectBackend() { throw new Error("Unexpected backend change"); },
       async status() { return { backend: "sqlite", count: 1, pending: 0 }; },
       async migrate() { migrated = true; return 1; }, async put() { return ""; },
       async list() { return []; }, async rotate() { return 0; }, async delete() { return false; },
@@ -98,6 +137,7 @@ describe("Local Secrets CLI", () => {
     const { cli, calls } = host({ selects: ["delete", "secret-42"], texts: ["client"] });
     let deleted = false;
     const run = registerCli({
+      async selectBackend() { throw new Error("Unexpected backend change"); },
       async status() { return { backend: "sqlite", count: 1, pending: 0 }; }, async migrate() { return 0; },
       async put() { return ""; }, async list() { return [{ id: "secret-42", name: "api-key", version: 3 }]; },
       async rotate() { return 0; }, async delete() { deleted = true; return true; },
@@ -113,6 +153,7 @@ describe("Local Secrets CLI", () => {
     output.stderr.length = 0;
     const { cli, calls } = host({ selects: ["put"], texts: ["client", "api-key"] });
     const run = registerCli({
+      async selectBackend() { throw new Error("Unexpected backend change"); },
       async status() { return { backend: "sqlite", count: 0, pending: 0 }; }, async migrate() { return 0; },
       async put() { return "secret:secret-42:windline-localsecret"; }, async list() { return []; },
       async rotate() { return 0; }, async delete() { return false; },
@@ -128,6 +169,7 @@ describe("Local Secrets CLI", () => {
     const cancelled = new Error("Cancelled.");
     const { cli } = host({ cancel: cancelled });
     const run = registerCli({
+      async selectBackend() { throw new Error("Unexpected backend change"); },
       async status() { return { backend: "sqlite", count: 0, pending: 0 }; }, async migrate() { return 0; },
       async put() { return ""; }, async list() { return []; }, async rotate() { return 0; }, async delete() { return false; },
     });

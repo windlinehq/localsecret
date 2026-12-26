@@ -28,6 +28,15 @@ async function runCli(store: Store, invocation: PluginRunInvocation) {
   const call = { caller: "root" };
   return registerCli({
     status: () => store.status(),
+    async selectBackend(target, expected) {
+      try { return await store.selectBackend(target, expected); }
+      catch (error) {
+        if (error instanceof SecretError && error.code === "SECRET_BACKEND_UNAVAILABLE") {
+          throw new Error(`Cannot use ${target}. Check file access or unlock the OS keychain, then retry setup.`);
+        }
+        throw error;
+      }
+    },
     migrate: target => store.migrate(target),
     async put(plugin, name) {
       const { id } = await admin.put(call, {

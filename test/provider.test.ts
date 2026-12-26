@@ -41,6 +41,19 @@ async function fixture() {
   };
 }
 
+test("setup probes an empty backend and refuses a stale or populated store", async () => {
+  await using f = await fixture();
+  const { store, keychain, provider } = f;
+  await store.selectBackend("keychain", "sqlite");
+  expect(await store.status()).toEqual({ backend: "keychain", count: 0, pending: 0 });
+  expect(keychain.values.size).toBe(0);
+  await expect(store.selectBackend("files", "sqlite")).rejects.toThrow("Storage changed");
+  const item = await provider.put(call, { name: "test", value: "fixture-secret" });
+  await expect(store.selectBackend("files", "keychain")).rejects.toThrow("Storage changed");
+  expect(await store.status()).toEqual({ backend: "keychain", count: 1, pending: 0 });
+  expect(await provider.get(call, { id: item.id })).toMatchObject({ value: "fixture-secret" });
+});
+
 for (const backend of ["sqlite", "files", "keychain"] as const) {
   test(`${backend} supports scoped CRUD, metadata filters and atomic rotation`, async () => {
     await using f = await fixture();

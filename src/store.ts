@@ -196,7 +196,7 @@ export class Store {
 
   // Serialize async keychain operations on this connection. BEGIN IMMEDIATE
   // also protects against a CLI invocation in another process.
-  private run<T>(work: () => T | Promise<T>, cleanup = false): Promise<T> {
+  private run<T>(work: () => T | Promise<T>, cleanup: boolean | (() => boolean) = false): Promise<T> {
     if (this.closed) return Promise.reject(new SecretError("SECRET_BACKEND_UNAVAILABLE", "Store closed"));
     const task = this.tail.then(async () => {
       try {
@@ -209,7 +209,7 @@ export class Store {
         if (error instanceof SecretError) throw error;
         return unavailable();
       } finally {
-        if (cleanup && this.hasPendingStmt.get() !== null) await this.collect();
+        if ((typeof cleanup === "function" ? cleanup() : cleanup) && this.hasPendingStmt.get() !== null) await this.collect();
       }
     });
     this.tail = task.then(() => {}, () => {});
@@ -419,8 +419,24 @@ export class Store {
   }
 
   migrate(target: Backend) {
+    return this.changeBackend(target);
+  }
+
+  selectBackend(target: Backend, expected: Backend) {
+    return this.changeBackend(target, expected);
+  }
+
+  private changeBackend(target: Backend, expectedEmptyBackend?: Backend) {
+    let cleanup = expectedEmptyBackend === undefined;
     return this.run(async () => {
       const source = this.backend();
+      if (expectedEmptyBackend !== undefined) {
+        const { count, pending } = this.readStatusStmt.get()!;
+        if (source !== expectedEmptyBackend || count || pending) {
+          throw new SecretError("SECRET_CONFLICT", "Storage changed during setup. Run status and try setup again.");
+        }
+        cleanup = true;
+      }
       if (source === target) return 0;
       const rows = this.allSecretKeysStmt.all();
       const keys = this.reserve(target, rows.length || 1);
@@ -440,6 +456,6 @@ export class Store {
       if (target === "files" && rows.length > 0) syncDirectory(this.files);
       this.updateBackendStmt.run(target);
       return rows.length;
-    }, true);
+    }, () => cleanup);
   }
 }

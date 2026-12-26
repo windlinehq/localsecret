@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { ensureHome, startCore } from "@windline/core";
+import { createPluginCliHost, ensureHome, startCore } from "@windline/core";
 import type { PluginContext, SecretMetadata } from "@windline/sdk";
 import { mkdtempDisposable, symlink } from "node:fs/promises";
 import { join, resolve } from "node:path";
@@ -53,6 +53,24 @@ async function fixture() {
     async [Symbol.asyncDispose]() { await core.stop(); await temp[Symbol.asyncDispose](); },
   };
 }
+
+test("setup selects files through the plugin entry point", async () => {
+  await using f = await fixture();
+  expect(JSON.parse(f.run(["status"]))).toMatchObject({ backend: "sqlite" });
+  const cli = createPluginCliHost({
+    interactive: true,
+    io: { out() {}, err() {} },
+    prompts: {
+      async select(_message, choices) { return choices.find(({ value }) => value === "files")!.value; },
+      async confirm(_message, initialValue) { expect(initialValue).toBe(false); return true; },
+      async text() { throw new Error("Unexpected text prompt"); },
+      async multiselect() { throw new Error("Unexpected multiselect prompt"); },
+      async password() { throw new Error("Unexpected password prompt"); },
+    },
+  });
+  expect(await f.core.runPlugin(name, ["setup"], cli)).toBe(0);
+  expect(JSON.parse(f.run(["status"]))).toEqual({ backend: "files", count: 0, pending: 0 });
+});
 
 test("Core permissions use the stored scope, hooks can cancel, and events are redacted", async () => {
   await using f = await fixture();

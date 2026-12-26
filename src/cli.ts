@@ -2,6 +2,7 @@ import type { CliDocSpec, PluginCliHost } from "@windline/sdk";
 import type { Backend } from "./store";
 
 export interface LocalSecretCliActions {
+  selectBackend(target: Backend, expected: Backend): Promise<number>;
   status(): Promise<{ backend: Backend; count: number; pending: number }>;
   migrate(target: Backend): Promise<number>;
   put(plugin: string, name: string): Promise<string>;
@@ -15,7 +16,7 @@ const backends: readonly { value: Backend; label: string }[] = [
   { value: "files", label: "Private files" },
   { value: "keychain", label: "OS keychain" },
 ];
-const commands = ["status", "migrate", "put", "list", "rotate", "delete"] as const;
+const commands = ["setup", "status", "migrate", "put", "list", "rotate", "delete"] as const;
 type Command = typeof commands[number];
 
 export const localSecretCliDoc: CliDocSpec = {
@@ -24,6 +25,7 @@ export const localSecretCliDoc: CliDocSpec = {
   summary: "Manage local secret storage and its active backend.",
   sections: [
     { title: "Storage", commands: [
+      { name: "setup", hint: "Choose the backend for an empty store", tip: "Run in a terminal. Use migrate to switch a store that already holds secrets." },
       { name: "status", hint: "Show active backend, count and pending cleanup" },
       { name: "migrate", hint: "Move secrets to a storage backend", args: "<sqlite|files|keychain>" },
     ] },
@@ -38,6 +40,7 @@ export const localSecretCliDoc: CliDocSpec = {
 };
 
 const usage = `Usage
+  windline plugin localsecret setup
   windline plugin localsecret status
   windline plugin localsecret migrate <sqlite|files|keychain>
   windline plugin localsecret put <plugin> <name> < value.txt
@@ -65,6 +68,29 @@ function runtimeFailure(cli: PluginCliHost | undefined, error: unknown): number 
 
 async function promptPlugin(cli: PluginCliHost): Promise<string> {
   return cli.prompts.text("Plugin name");
+}
+
+async function setup(cli: PluginCliHost, actions: LocalSecretCliActions): Promise<number> {
+  const current = await actions.status();
+  if (current.count || current.pending) {
+    out(cli, cli.keyValues([["Active backend", current.backend], ["Secrets", String(current.count)], ["Pending cleanup", String(current.pending)]]));
+    if (current.pending) out(cli, `Run windline plugin localsecret migrate ${current.backend} to retry cleanup.`);
+    out(cli, "Run windline plugin localsecret migrate <sqlite|files|keychain> to move existing secrets.");
+    return 0;
+  }
+  const choices = backends.map((item) => item.value === current.backend ? { ...item, hint: "Current" } : item);
+  choices.sort((a, b) => Number(b.value === current.backend) - Number(a.value === current.backend));
+  const target = await cli.prompts.select("Choose local secret storage", choices);
+  out(cli, cli.keyValues([["Active backend", current.backend], ["Selected backend", target]]));
+  if (target !== current.backend) {
+    if (!(await cli.prompts.confirm("Switch the empty store to this backend?", false))) return 0;
+    await actions.selectBackend(target, current.backend);
+    out(cli, `Active backend is now ${target}.`);
+    if (await pendingResult(actions, cli)) return 1;
+  }
+  out(cli, "Run windline plugin localsecret status to inspect storage.");
+  out(cli, "Use windline plugin localsecret put <plugin> <name> with redirected stdin to add a secret.");
+  return 0;
 }
 
 async function pickSecret(cli: PluginCliHost, actions: LocalSecretCliActions): Promise<string | undefined> {
@@ -136,6 +162,13 @@ export function registerCli(actions: LocalSecretCliActions) {
       return usageFailure(cli, `Use redirected stdin for the secret value: windline plugin localsecret ${command} ${commandArgs} < value.txt`, [command]);
     }
     try {
+      if (command === "setup" && args.length === 1) {
+        if (!cli?.interactive) {
+          err(cli, "Setup requires a terminal. Run windline plugin localsecret status or use migrate <sqlite|files|keychain> to select a backend explicitly.");
+          return 2;
+        }
+        return await setup(cli, actions);
+      }
       if (command === "status" && args.length === 1) {
         const status = await actions.status();
         out(cli, cli?.interactive

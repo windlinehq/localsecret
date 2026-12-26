@@ -8,10 +8,12 @@ From this checkout, with a Windline home already set up, run
 
 ```sh
 windline plugin install --local "$PWD" --copy
-windline plugin localsecret status
+windline plugin localsecret setup
 ```
 
 Restart a running Windline runtime after installing the plugin. Use the same Windline home and OS account for the CLI and the runtime.
+
+In a terminal, setup defaults to the active backend. It can switch an empty store after confirmation and checks access to the destination before activating it. If the store has secrets or pending cleanup, setup shows the relevant `migrate` command. For scripts, use `status` to inspect storage and `migrate <backend>` to explicitly select a backend.
 
 | Backend | Where values live |
 | --- | --- |
