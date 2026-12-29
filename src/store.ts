@@ -231,10 +231,6 @@ export class Store {
     }
   }
 
-  private row(id: string) {
-    return this.rowByIdStmt.get(id);
-  }
-
   async find(selector: { id: string } | { name: string; scope: SecretScope }): Promise<SecretMetadata | null> {
     if (this.closed) throw new SecretError("SECRET_BACKEND_UNAVAILABLE", "Store closed");
     try {
@@ -354,7 +350,7 @@ export class Store {
   // Hooks run outside the transaction. Reject a stale decision if another
   // writer changed the selected record while hooks were running.
   private current(metadata: SecretMetadata) {
-    const row = this.row(metadata.id);
+    const row = this.rowByIdStmt.get(metadata.id);
     if (!row || JSON.parse(row.metadata).version !== metadata.version) fail("SECRET_CONFLICT");
     return row;
   }
